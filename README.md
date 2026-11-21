@@ -1,250 +1,283 @@
-# Production-Style AWS Terraform Infrastructure
+# Infra2Agent � Production-Style AWS Infrastructure with Terraform
 
-A hands-on Infrastructure as Code (IaC) portfolio project demonstrating reusable Terraform modules, remote state management, input validation, AWS Secrets Manager, least-privilege IAM, and secure configuration practices on AWS.
+Infra2Agent is an Infrastructure as Code portfolio project demonstrating the design, deployment, and validation of secure AWS application infrastructure using Terraform and Packer.
 
-## Project Objectives
+## Project Overview
 
-- Build reusable Terraform modules for AWS resources.
-- Separate environment configuration from reusable infrastructure code.
-- Store Terraform state remotely in Amazon S3.
-- Use native S3 state locking with Terraform.
-- Validate input variables and maintain consistent resource tags.
-- Apply least-privilege IAM permissions to AWS resources.
-- Explore AWS Secrets Manager integration through Terraform.
-- Protect state files and environment-specific configuration from accidental Git commits.
+The project demonstrates:
+
+- Multi-AZ AWS networking using a custom VPC.
+- Public and private subnet architecture.
+- Application Load Balancer and EC2 Auto Scaling.
+- Custom Amazon Linux 2023 AMI built using Packer.
+- Private AWS Systems Manager and Secrets Manager connectivity.
+- S3 Gateway VPC endpoint connectivity.
+- IAM roles and scoped Secrets Manager permissions.
+- Customer-managed KMS encryption for EBS resources.
+- Remote Terraform state with native S3 state locking.
+
+**Deployment status:** Core infrastructure is deployed. The ALB returns HTTP 200, and both application instances have been verified healthy. Additional production validation and hardening remain in progress.
 
 ## Architecture
 
+The environment is deployed in AWS Mumbai (`ap-south-1`).
+
+| Component | Configuration |
+|---|---|
+| VPC CIDR | `10.20.0.0/16` |
+| Availability Zones | `ap-south-1a`, `ap-south-1b` |
+| Public subnets | `10.20.1.0/24`, `10.20.2.0/24` |
+| Private application subnets | `10.20.11.0/24`, `10.20.12.0/24` |
+| Private database subnets | `10.20.21.0/24`, `10.20.22.0/24` |
+| Load balancer | Application Load Balancer |
+| Compute | EC2 Auto Scaling Group |
+| Instance type | `t3.micro` |
+| ASG minimum / desired / maximum | `2 / 2 / 3` |
+| AMI | Custom Amazon Linux 2023 |
+| Image builder | Packer |
+| Instance management | AWS Systems Manager |
+
+### Traffic Flow
+
+1. Internet clients connect to the public ALB over HTTP port 80.
+2. The ALB forwards requests to its target group.
+3. Healthy EC2 instances serve application traffic from private subnets.
+4. Systems Manager and Secrets Manager connectivity uses private interface endpoints.
+5. S3 connectivity uses an S3 Gateway endpoint.
+
+The current architecture does not use a NAT Gateway.
+
+See [docs/architecture.md](docs/architecture.md) for details.
+
+## Compute and Auto Scaling
+
+Packer builds a custom Amazon Linux 2023 AMI containing:
+
+- Apache HTTP Server.
+- AWS Systems Manager Agent.
+- Application health-check page.
+
+Terraform deploys the AMI through an EC2 Launch Template.
+
+The Auto Scaling Group maintains two desired instances across two Availability Zones, registers them with the ALB target group, and uses ELB health checks.
+
+The Launch Template requires IMDSv2.
+
+## Security
+
+### IAM
+
+The application EC2 role uses an instance profile with:
+
+- `AmazonSSMManagedInstanceCore`.
+- A customer-managed policy scoped to the application secret.
+
+### Network
+
+- Application instances run in private subnets.
+- Application inbound HTTP is restricted to the ALB security group.
+- Interface endpoint security group allows HTTPS from the application security group.
+- Application egress is restricted to configured AWS service connectivity paths.
+
+### Encryption
+
+- EBS encryption by default is enabled in `ap-south-1` using a customer-managed KMS key.
+- The Packer AMI root snapshot was verified as encrypted.
+- Auto Scaling service-linked-role permissions were added to the KMS key policy.
+- The application S3 bucket uses SSE-S3 (`AES256`).
+
+### Secrets Manager
+
+Terraform creates the secret metadata container and scoped IAM access. The secret has a seven-day recovery window.
+
+No secret value is defined in Terraform. Application-level secret retrieval still requires end-to-end validation.
+
+## Terraform State Management
+
+Terraform uses an S3 backend:
+
+- Bucket: `moeez-terraform-state-lab`
+- Key: `environments/dev/terraform.tfstate`
+- Region: `ap-south-1`
+- Locking: Native S3 lockfile (`use_lockfile = true`)
+
+The backend is managed separately from the application infrastructure.
+
+Never commit Terraform state, saved plans, credentials, private keys, or real environment variable files.
+
+## Application S3 Bucket
+
+The reusable S3 module configures:
+
+- Versioning.
+- All four S3 Block Public Access settings.
+- HTTPS-only bucket policy.
+- SSE-S3 encryption.
+- Noncurrent version expiration after 30 days.
+- Expired delete-marker cleanup.
+- Incomplete multipart upload cleanup after seven days.
+
+Versioning and retained object versions can increase storage costs.
+
+## Repository Structure
+
 ```text
 terraform-production/
-|-- .gitignore
-|-- README.md
-|-- environments/
-|   `-- dev/
-|       |-- main.tf
-|       |-- variables.tf
-|       |-- outputs.tf
-|       |-- dev.tfvars.example
-|       `-- .terraform.lock.hcl
-`-- modules/
-    `-- s3/
-        |-- main.tf
-        |-- variables.tf
-        `-- outputs.tf
-### Infrastructure Flow
-
-- Terraform uses the AWS provider in `ap-south-1`.
-- The dev environment calls a reusable S3 module.
-- The application bucket name, environment, project, and management tags are configurable.
-- Terraform state is stored in an S3 backend with native S3 state locking enabled.
-- AWS Secrets Manager and IAM resources are defined in the dev environment for a least-privilege access lab.
-
-The Terraform backend is managed separately from the application infrastructure repository.
-
-## AWS and Terraform Features
-
-- Amazon S3
-- Terraform S3 backend
-- Native S3 state locking (`use_lockfile = true`)
-- Reusable Terraform modules
-- Input variables and validation rules
-- Consistent resource tags
-- Terraform provider version constraints
-- AWS Secrets Manager
-- IAM trust policies and managed permissions policies
-- Least-privilege access to a specific secret ARN
-- Git version control and `.gitignore`
-
-## Application S3 Bucket Security
-
-The reusable S3 module manages the following controls for the application bucket:
-
-- **Bucket versioning:** Enabled to support recovery of previous object versions.
-- **Block Public Access:** All four S3 public-access-block settings are enabled.
-- **HTTPS-only access:** A bucket policy denies S3 requests made without secure transport (`aws:SecureTransport = false`).
-- **Default encryption:** The module explicitly configures server-side encryption using SSE-S3 (`AES256`). AWS was queried to verify the live configuration.
-- **Noncurrent version expiration:** Noncurrent object versions expire after 30 days.
-- **Expired delete-marker cleanup:** Removes eligible expired delete markers.
-- **Incomplete multipart upload cleanup:** Aborts incomplete uploads after 7 days.
-
-**Cost consideration:** S3 versioning can increase storage costs because previous object versions are retained. Review retention requirements and storage usage before introducing lifecycle expiration rules.
-
-## Security Practices
-
-- Exclude Terraform state files and backups from Git.
-- Exclude `.tfvars` files and environment-specific values.
-- Commit an example variable template instead of the real dev variables file.
-- Use a local AWS CLI profile rather than storing AWS credentials in Terraform code.
-- Keep the Terraform state bucket private and protected by appropriate AWS access controls.
-- Scope Secrets Manager permissions to the required secret ARN instead of using a wildcard resource.
-- Separate an IAM role's trust policy from its permissions policy.
-- Use IAM roles and temporary credentials for AWS workloads rather than hard-coded access keys.
-- Protect Terraform state because it can contain sensitive values even when CLI output is redacted.
-
-**Important:** `.gitignore` helps prevent accidental commits but does not replace IAM permissions, secret management, or state-backend security controls.
-
-## Secrets Manager and IAM Lab
-
-This lab demonstrates how Terraform can create an AWS Secrets Manager secret container and configure narrowly scoped IAM access.
-
-### Resources
-
-- **AWS Secrets Manager:** Creates a secret metadata container for the development environment. The Terraform configuration does not define a secret value.
-- **IAM customer-managed policy:** Grants `secretsmanager:DescribeSecret` and `secretsmanager:GetSecretValue` access to the specific lab secret ARN.
-- **IAM role:** Defines a trust relationship allowing the Amazon EC2 service to assume the role.
-- **IAM role-policy attachment:** Attaches the managed permissions policy to the IAM role.
-
-### Security and Operational Notes
-
-- The secret is configured with `recovery_window_in_days = 0`, which requests immediate deletion when the resource is destroyed. This setting is intended for the disposable learning lab, not as a default for production secrets.
-- No EC2 instance or instance profile is created by this lab.
-- The role trust policy and policy attachment were verified using the AWS CLI.
-- Actual secret retrieval by an EC2 application has not been tested as part of this lab.
-- In a real deployment, an instance profile would associate the role with an EC2 instance, allowing the application to retrieve the secret using temporary IAM credentials.
++-- docs/
++-- environments/
+�   +-- dev/
++-- examples/
++-- modules/
++-- packer/
++-- screenshots/
++-- .gitignore
++-- README.md
+```
 
 ## Prerequisites
 
-- Terraform CLI
-- AWS CLI
-- Git
-- An AWS account with appropriate IAM permissions
-- A configured AWS CLI profile named `terraform-sandbox`
-- An existing S3 state bucket configured for remote state and native locking
+- Terraform CLI.
+- AWS CLI.
+- Packer.
+- Git.
+- AWS credentials with the required permissions.
+- An existing S3 backend bucket.
 
-## Getting Started
+## Deployment Workflow
 
-Run the following commands from `environments/dev`.
+Run commands from `environments/dev`.
 
-### 1. Prepare the variables file
+### 1. Configure AWS credentials
+
+For the existing sandbox profile:
+
+```powershell
+$env:AWS_PROFILE = "terraform-sandbox"
+```
+
+### 2. Prepare environment variables
 
 ```powershell
 Copy-Item .\dev.tfvars.example .\dev.tfvars
 ```
 
-Edit `dev.tfvars` and replace the placeholder bucket name with a globally unique S3 bucket name.
+Edit `dev.tfvars` and configure the bucket name and other required values.
 
-The real `dev.tfvars` file is excluded from Git. Do not commit it.
+The example file does not contain `app_ami_id`. Supply the AMI ID generated by your Packer build as a separate Terraform variable.
 
-### 2. Initialize Terraform
+For example, add this to your local `dev.tfvars`:
+
+```hcl
+app_ami_id = "ami-your-packer-generated-id"
+```
+
+Replace the example with an actual AMI ID from your AWS account and region.
+
+Do not commit `dev.tfvars`.
+
+### 3. Initialize Terraform
 
 ```powershell
 terraform init
 ```
 
-### 3. Format and validate
+### 4. Format and validate
 
 ```powershell
 terraform fmt -recursive
 terraform validate
 ```
 
-### 4. Review the execution plan
+### 5. Review the plan
 
 ```powershell
 terraform plan -var-file="dev.tfvars"
 ```
 
-Review the proposed changes carefully. Confirm that the plan contains only the resources and changes you intend to make.
+Review all proposed changes before applying.
 
-### 5. Apply only when intended
+### 6. Apply only after approval
 
 ```powershell
 terraform apply -var-file="dev.tfvars"
 ```
 
-Applying the configuration can create billable AWS resources. Review the plan and expected costs before approval.
+Terraform can create billable AWS resources. Review the plan and expected costs before approval.
 
-**Note:** The existing remote state may already contain deployed resources. Running `terraform apply` is not necessarily a clean first deployment.
+**Important:** This environment already has deployed resources and remote state. Do not treat it as a fresh deployment or run destructive operations without reviewing their impact.
 
 ## Outputs
 
-The dev environment exposes:
+The development environment exposes:
 
-- `bucket_name` â€” the application S3 bucket name
-- `bucket_arn` â€” the application S3 bucket ARN
-## Architecture
-## Dedicated Dev VPC
+- `bucket_name`
+- `bucket_arn`
+- `vpc_id`
+- `vpc_cidr`
+- `public_subnet_ids`
+- `private_app_subnet_ids`
+- `private_db_subnet_ids`
 
-The Dev environment includes a reusable Terraform VPC module at `modules/vpc`.
+Inspect deployed values with:
 
-### Network Design
+```powershell
+terraform output
+```
 
-- **Region:** `ap-south-1` (Mumbai)
-- **VPC CIDR:** `10.20.0.0/16`
-- **Availability Zones:** `ap-south-1a` and `ap-south-1b`
-- **Public subnets:** `10.20.1.0/24`, `10.20.2.0/24`
-- **Private application subnets:** `10.20.11.0/24`, `10.20.12.0/24`
-- **Private database subnets:** `10.20.21.0/24`, `10.20.22.0/24`
+## Validation Status
 
-### Routing and Access
+### Confirmed
 
-- Public subnets use a route table with a default route to an Internet Gateway.
-- Application and database subnets use separate route tables with no default internet route.
-- Automatic public IPv4 assignment is disabled for all six subnets.
-- A NAT Gateway has not been deployed as part of this network foundation.
+- Terraform plan reported no pending changes at the last recorded validation.
+- Two EC2 instances reached `InService` and `Healthy`.
+- Both ALB target group registrations reported healthy.
+- The ALB returned HTTP `200 OK`.
+- The application returned `Infra2Agent application is healthy`.
+- The Packer AMI snapshot was verified as encrypted.
+- The KMS key policy includes Auto Scaling service-linked-role permissions.
 
-### Verification
+### Remaining Work
 
-The deployed VPC, subnet CIDRs, subnet associations, and route configuration were inspected using the AWS CLI. Terraform subsequently reported that the infrastructure matched the configuration with no changes required.
+- End-to-end private Systems Manager session validation.
+- Application-role Secrets Manager retrieval validation.
+- Controlled Auto Scaling replacement testing.
+- CloudWatch monitoring, dashboards, and alarms.
+- HTTPS listener and ACM certificate.
+- Further IAM and network hardening.
+- CI/CD and rollback validation.
 
-### Future Work
+See [docs/production-validation.md](docs/production-validation.md).
 
-- Add an internet-facing Application Load Balancer.
-- Deploy application instances in private subnets using an Auto Scaling Group.
-- Add RDS in the private database subnets.
-- Design private AWS service access, monitoring, and security controls.
-- Evaluate outbound connectivity requirements and cost before adding NAT Gateway resources.
+## Cost Considerations
 
-## Current Scope and Future Improvements
+Potential ongoing AWS charges include:
 
-This is a learning and portfolio project, not a claim of a fully production-certified platform.
+- Application Load Balancer.
+- EC2 instances and EBS volumes.
+- Four interface VPC endpoints.
+- S3 storage and versioned objects.
+- Customer-managed KMS key.
+- Data transfer and other AWS services.
 
-Planned improvements include:
+There is no NAT Gateway, but interface endpoints incur hourly and data-processing charges.
 
-- Separate dev, staging, and production environments
-- Terraform CI/CD with plan review and controlled apply
-- Stronger IAM and multi-account AWS patterns
-- Automated security and policy checks
-- Documentation and architecture diagrams
-- Automated infrastructure testing and validation
+Review AWS billing and clean up resources when they are no longer required.
 
-## Learning Outcomes
+## Documentation
 
-This project demonstrates practical experience with:
+- [Architecture](docs/architecture.md)
+- [Deployment](docs/deployment.md)
+- [Self-Healing Test](docs/self-healing-test.md)
+- [Troubleshooting](docs/troubleshooting.md)
+- [Production Validation](docs/production-validation.md)
 
-- Terraform modules and environment configuration
-- Remote state management and native S3 state locking
-- Variable validation and resource tagging
-- AWS provider configuration and Git workflows
-- AWS Secrets Manager and IAM least-privilege permissions
-- IAM trust policies versus permissions policies
-- Infrastructure security fundamentals
-- Safe Terraform planning, application, and resource lifecycle management
+## Engineering Approach
 
-## Infra2Agent Application Deployment and Self-Healing
+Infra2Agent follows an architecture-first engineering workflow:
 
-The dev environment also demonstrates application deployment using a custom AMI built with Packer, an Application Load Balancer, and an EC2 Auto Scaling Group managed by Terraform.
-
-### Application Architecture
-
-- An internet-facing ALB receives HTTP requests on port 80.
-- Its target group routes requests to healthy application instances.
-- A Terraform-managed launch template references a custom Amazon Linux 2023 AMI.
-- The ASG maintains a desired capacity of one EC2 instance.
-- The application security group permits HTTP traffic from the ALB security group.
-- IMDSv2 is required by the launch template.
-
-### Self-Healing Validation
-
-The original application instance was terminated without decrementing ASG desired capacity. The ASG launched a replacement, which reached `InService` and `Healthy`. A subsequent request through the ALB returned HTTP 200 with the expected application response.
-
-This validates the tested instance-replacement scenario. It is not a guarantee of zero downtime or complete production high availability.
-
-### Additional Documentation
-
-- [Architecture and network design](docs/architecture.md)
-- [Self-healing test procedure and results](docs/self-healing-test.md)
-
-### Operational Cost Reminder
-
-The ALB, EC2 instances, EBS storage, and retained AMI snapshots may incur AWS charges. Review and shut down lab resources through a deliberate, reviewed process when they are no longer needed.
+1. Design infrastructure.
+2. Implement using Terraform and Packer.
+3. Validate connectivity, security, and availability.
+4. Troubleshoot real infrastructure failures.
+5. Document architecture decisions and operational evidence.
+6. Improve the platform through production-engineering practices.

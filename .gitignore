@@ -38,3 +38,22 @@ terraform.rc
 # Packer build artifacts
 /packer/manifest.json
 /packer/manifest.json.lock
+
+# Terraform saved plans
+*.tfplan
+*.tfplan.*
+*.plan
+
+# Local backups
+*.bak
+*.backup
+
+# Temporary infrastructure review artifacts
+infra2agent-plan.txt
+terraform-lock-inspection.json
+terraform-graph.*
+terraform-source-review.txt
+write-test.txt
+
+# Local KMS policy working copies
+kms-key-policy-*.json
