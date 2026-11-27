@@ -47,7 +47,7 @@ source "amazon-ebs" "al2023" {
 
   ami_virtualization_type = "hvm"
   encrypt_boot            = true
-  kms_key_id              = "arn:aws:kms:ap-south-1:624586968963:key/d33b87f8-9966-4581-b15b-0b87acddf4c7"
+  kms_key_id              = "alias/infra2agent-ebs"
 
   tags = {
     Project     = "terraform-production"
@@ -71,6 +71,10 @@ build {
     inline = [
       "sudo dnf install -y httpd",
       "sudo systemctl enable httpd",
+      "sudo dnf install -y amazon-ssm-agent",
+      "sudo systemctl enable amazon-ssm-agent",
+      "sudo systemctl start amazon-ssm-agent",
+      "sudo systemctl is-active amazon-ssm-agent",
       "sudo mkdir -p /var/www/html",
       "echo 'Infra2Agent application is healthy' | sudo tee /var/www/html/index.html",
       "sudo chmod 644 /var/www/html/index.html"
