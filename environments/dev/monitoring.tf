@@ -160,7 +160,7 @@ resource "aws_cloudwatch_metric_alarm" "rds_cpu_high" {
 # 8. Alert when the burstable RDS instance is running low on CPU credits
 resource "aws_cloudwatch_metric_alarm" "rds_cpu_credits_low" {
   alarm_name          = "${var.project_name}-${var.environment}-rds-cpu-credits-low"
-  alarm_description   = "RDS CPU credit balance is low, so the burstable instance may be throttled."
+  alarm_description   = "RDS CPU credit balance is low, so surplus CPU credit charges may apply."
   namespace           = "AWS/RDS"
   metric_name         = "CPUCreditBalance"
   statistic           = "Minimum"
