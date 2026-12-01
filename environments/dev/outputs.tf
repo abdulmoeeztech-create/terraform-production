@@ -33,3 +33,22 @@ output "private_db_subnet_ids" {
   description = "IDs of the private database subnets"
   value       = module.vpc.private_db_subnet_ids
 }
+output "db_endpoint" {
+  description = "RDS PostgreSQL endpoint"
+  value       = aws_db_instance.app.endpoint
+}
+
+output "db_port" {
+  description = "RDS PostgreSQL port"
+  value       = aws_db_instance.app.port
+}
+
+output "db_name" {
+  description = "RDS database name"
+  value       = aws_db_instance.app.db_name
+}
+
+output "db_master_user_secret_arn" {
+  description = "Secrets Manager ARN for the RDS master credentials"
+  value       = aws_db_instance.app.master_user_secret[0].secret_arn
+}
