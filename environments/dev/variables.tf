@@ -101,3 +101,14 @@ variable "alert_email" {
     error_message = "alert_email must be a valid email address."
   }
 }
+
+variable "db_backup_retention_period" {
+  description = "RDS automated backup retention in days. Free-plan AWS accounts reject high values."
+  type        = number
+  default     = 7
+
+  validation {
+    condition     = var.db_backup_retention_period >= 0 && var.db_backup_retention_period <= 35 && floor(var.db_backup_retention_period) == var.db_backup_retention_period
+    error_message = "db_backup_retention_period must be a whole number from 0 to 35."
+  }
+}

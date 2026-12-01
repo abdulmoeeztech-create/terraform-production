@@ -80,7 +80,7 @@ resource "aws_db_instance" "app" {
   port                = 5432
   multi_az            = true
 
-  backup_retention_period = 7
+  backup_retention_period = var.db_backup_retention_period
   copy_tags_to_snapshot   = true
 
   auto_minor_version_upgrade  = true
