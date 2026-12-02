@@ -1,5 +1,7 @@
 ﻿# Self-Healing Test — EC2 Auto Scaling
 
+> **Status (2 Dec 2026):** The environment is currently destroyed. It was last deployed and tested on 1-2 Dec 2026 (results in the README). The replacement test in this runbook (Test 2, capacity 2) has not been run. An earlier replacement test at capacity 1 passed on 29 Oct 2026; see section 9.
+
 ## 1. Objective
 
 Validate that the EC2 Auto Scaling Group can detect an unhealthy or terminated application instance and launch a replacement while maintaining the desired capacity.
@@ -19,7 +21,7 @@ Validate that the EC2 Auto Scaling Group can detect an unhealthy or terminated a
 
 ## 3. Baseline Validation
 
-The following baseline checks have been completed:
+The following baseline checks were recorded after the 22 Nov 2026 deployment. On 1 Dec 2026 both ALB targets were healthy again and the ALB returned HTTP `200 OK`:
 
 - Two EC2 instances were running.
 - Both instances were `InService` and `Healthy` in the ASG.
@@ -103,7 +105,7 @@ Confirm both targets reach `healthy`.
 ### Step 8 — Test application availability
 
 ```powershell
-$ALB_DNS = "terraform-production-dev-alb-1718137406.ap-south-1.elb.amazonaws.com"
+$ALB_DNS = aws elbv2 describe-load-balancers --names terraform-production-dev-alb --query "LoadBalancers[0].DNSName" --output text --profile terraform-sandbox --region ap-south-1
 
 Invoke-WebRequest -Uri "http://$ALB_DNS/" -UseBasicParsing
 ```
@@ -145,9 +147,9 @@ Do not assume an ALB health-check failure and an EC2 launch failure have the sam
 
 | Validation | Status |
 |---|---|
-| Initial two-instance baseline | Confirmed |
-| Both ALB targets healthy | Confirmed |
-| ALB HTTP 200 response | Confirmed |
+| Initial two-instance baseline | Confirmed (1 Dec 2026) |
+| Both ALB targets healthy | Confirmed (1 Dec 2026) |
+| ALB HTTP 200 response | Confirmed (1 Dec 2026) |
 | Deliberate instance termination | Pending |
 | Automatic replacement | Pending |
 | Recovery to two healthy instances | Pending |
@@ -155,6 +157,24 @@ Do not assume an ALB health-check failure and an EC2 launch failure have the sam
 
 ## 8. Conclusion
 
-The deployed infrastructure has a two-instance Auto Scaling baseline and verified ALB application health.
+When deployed (1-2 Dec 2026), the infrastructure had a two-instance Auto Scaling baseline and verified ALB application health. It is currently destroyed.
 
-Automatic instance replacement is an intended capability of the architecture, but it must not be reported as tested until the controlled replacement procedure has been executed and its evidence recorded.
+Automatic instance replacement was tested once, at capacity 1 (section 9). It has not been tested in the current two-instance configuration and must not be reported as tested there until the controlled replacement procedure above has been executed and its evidence recorded.
+
+## 9. Earlier Result - Test 1 (29 Oct 2026, capacity 1)
+
+The first deployment ran with minimum, desired and maximum capacity all set to 1. One instance was terminated through the Auto Scaling API without decrementing desired capacity.
+
+| Check | Result |
+|---|---|
+| ASG desired capacity | 1 |
+| Replacement instance ID | `i-088c9f2dcfd31ade4` |
+| Replacement lifecycle | `InService` |
+| Replacement health status | `Healthy` |
+| ALB response | HTTP 200 |
+| Application response body | `Infra2Agent application is healthy` |
+| Original instance removed from ASG | Confirmed |
+
+**Outcome: passed.** The ASG restored its desired capacity and the application kept responding through the ALB. This validates that one scenario only. It does not prove zero downtime, multi-instance high availability, or recovery from every failure.
+
+Evidence: [ASG](../screenshots/asg-healthy.png), [target group](../screenshots/target-group-healthy.png) and [ALB response](../screenshots/alb-http-200.png), all captured on 29 Oct 2026.
