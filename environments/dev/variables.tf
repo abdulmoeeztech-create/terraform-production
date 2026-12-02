@@ -7,6 +7,16 @@ variable "bucket_name" {
     condition     = length(var.bucket_name) >= 3 && length(var.bucket_name) <= 63
     error_message = "The bucket name must contain between 3 and 63 characters."
   }
+
+  validation {
+    condition     = can(regex("^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$", var.bucket_name))
+    error_message = "The bucket name may contain only lowercase letters, digits and hyphens, and must start and end with a letter or digit."
+  }
+
+  validation {
+    condition     = !startswith(var.bucket_name, "replace-with")
+    error_message = "Replace the placeholder bucket name in dev.tfvars with a globally unique S3 bucket name."
+  }
 }
 
 variable "environment" {
