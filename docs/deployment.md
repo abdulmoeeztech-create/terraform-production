@@ -1,5 +1,7 @@
 ﻿# Infra2Agent — Deployment Guide
 
+> **Status (2 Dec 2026):** The environment is currently destroyed. It was last deployed, tested and destroyed on 1-2 Dec 2026. Follow this guide to deploy it again.
+
 ## 1. Purpose
 
 This guide describes the deployment workflow for the Infra2Agent AWS infrastructure using Packer and Terraform.
@@ -15,6 +17,8 @@ Install and configure:
 - Packer.
 - Git.
 - An AWS account with permissions for the required infrastructure resources.
+- A customer-managed KMS key with the alias `alias/infra2agent-ebs` in `ap-south-1` (used by the Packer build and by RDS).
+- An email address to receive CloudWatch alarm notifications.
 
 Configure the AWS CLI profile or another supported AWS credential provider.
 
@@ -64,7 +68,7 @@ packer build .\packer\app.pkr.hcl
 
 Record the generated AMI ID and confirm that the image is available in `ap-south-1`.
 
-The AMI must be accessible to the AWS account and region where Terraform will deploy the application.
+The AMI must be accessible to the AWS account and region where Terraform will deploy the application. The template builds in a default-VPC subnet that is hardcoded in `packer/app.pkr.hcl`; set it to a subnet that exists in your account before building.
 
 ## 4. Configure Terraform
 
@@ -101,6 +105,23 @@ app_ami_id = "ami-your-generated-image-id"
 ```
 
 Replace the placeholder with the actual AMI ID.
+
+Set the address that receives CloudWatch alarm emails:
+
+```hcl
+alert_email = "you@example.com"
+```
+
+The address is subscribed to an SNS topic, so confirm the subscription email after the first apply. Keep the real address only in `dev.tfvars`. The placeholders for `app_ami_id` and `alert_email` in the example file deliberately fail validation until they are replaced.
+
+Optional database variables (defaults shown):
+
+| Variable | Default | Notes |
+|---|---|---|
+| `db_backup_retention_period` | 7 | A Free-plan AWS account rejected 7 days with FreeTierRestrictionError; the dev file used 1 |
+| `db_final_snapshot_identifier` | `infra2agent-dev-postgres-final-001` | Final snapshot created at destroy; the name must be unused |
+| `db_deletion_protection` | true | Turn off only for an approved teardown |
+| `db_apply_immediately` | false | Turn on only for an approved teardown |
 
 Do not commit `dev.tfvars`.
 
@@ -151,7 +172,7 @@ Only after reviewing and approving the plan:
 terraform apply -var-file="dev.tfvars"
 ```
 
-Terraform state is stored remotely. Avoid concurrent operations against the same state.
+Terraform state is stored remotely. Avoid concurrent operations against the same state. Creating the Multi-AZ RDS instance is the longest step; it took 14 minutes 40 seconds on 1 Dec 2026.
 
 If an apply operation fails, inspect the error and current AWS resource state before retrying. Do not assume that a failed apply means no resources were created.
 
@@ -186,7 +207,7 @@ aws elbv2 describe-target-health `
 Use the ALB DNS name from the deployed environment:
 
 ```powershell
-$ALB_DNS = "your-alb-dns-name"
+$ALB_DNS = aws elbv2 describe-load-balancers --names terraform-production-dev-alb --query "LoadBalancers[0].DNSName" --output text
 
 Invoke-WebRequest -Uri "http://$ALB_DNS/" -UseBasicParsing
 ```
@@ -215,6 +236,8 @@ Potential AWS charges include:
 
 - EC2 instances and EBS volumes.
 - Application Load Balancer.
+- RDS PostgreSQL Multi-AZ instance, storage and backups.
+- CloudWatch alarms and the enabled Auto Scaling group metrics.
 - Four interface VPC endpoints.
 - S3 storage and versioning.
 - Customer-managed KMS key.
@@ -224,14 +247,27 @@ The current architecture avoids NAT Gateway charges, but interface endpoints sti
 
 Review AWS billing regularly and remove resources when the environment is no longer needed.
 
-## 12. Deployment Status
+## 12. Teardown
 
-The current environment has been deployed and validated for:
+The stack was destroyed after each test run. The README has the full procedure. These points affect any destroy:
+
+1. RDS deletion protection is on by default and blocks the destroy. For an approved teardown, set `db_deletion_protection = false` and `db_apply_immediately = true` in `dev.tfvars`, review the plan (one in-place change to the database), and apply that change on its own first.
+2. Set an unused `db_final_snapshot_identifier` in `dev.tfvars`. Terraform takes a final snapshot at destroy, and the destroy fails if the name already exists.
+3. Run `terraform plan -destroy -var-file="dev.tfvars"`, review it, then destroy. On 1-2 Dec 2026 destroying 65 resources took 7 minutes 41 seconds.
+4. Secrets Manager reserves a deleted secret's name for its recovery window (7 days). To redeploy sooner, force-delete the application secret after the destroy.
+5. Afterwards, remove the teardown flags from `dev.tfvars` so the defaults (protection on) apply again, and scan for leftovers: AMIs and snapshots, the RDS final snapshot and the secret.
+
+## 13. Deployment Status
+
+The environment was last deployed on 1-2 Dec 2026 and then destroyed. During that run it was validated for:
 
 - Two healthy EC2 application instances.
 - Healthy ALB target registrations.
 - Successful HTTP 200 application response.
 - Encrypted Packer AMI snapshot.
 - Terraform state consistency.
+- Private Systems Manager access (Run Command) and application secret retrieval.
+- RDS Multi-AZ reachability and a forced failover.
+- SNS alarm delivery.
 
-Further validation, including end-to-end Systems Manager access, application secret retrieval, and controlled Auto Scaling replacement, remains outstanding.
+Further validation remains outstanding: an interactive Session Manager session and the controlled Auto Scaling replacement test at capacity 2. Evidence is in production-validation.md.
