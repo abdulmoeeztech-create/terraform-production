@@ -7,3 +7,9 @@ availability_zones       = ["ap-south-1a", "ap-south-1b"]
 public_subnet_cidrs      = ["10.20.1.0/24", "10.20.2.0/24"]
 private_app_subnet_cidrs = ["10.20.11.0/24", "10.20.12.0/24"]
 private_db_subnet_cidrs  = ["10.20.21.0/24", "10.20.22.0/24"]
+
+# Required. AMI ID from the Packer build (must match ^ami-[0-9a-f]+$). Replace before plan.
+app_ami_id = "ami-REPLACE-WITH-YOUR-PACKER-AMI-ID"
+
+# Required. Alarm email (must be a valid address). Keep the real value only in the gitignored dev.tfvars.
+alert_email = "REPLACE-WITH-YOUR-EMAIL"
