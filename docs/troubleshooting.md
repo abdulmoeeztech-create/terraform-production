@@ -33,6 +33,15 @@ The configured backend uses S3 native lockfile-based state locking.
 
 Do not delete the state object to resolve a lock error.
 
+### Stale lock left by an interrupted run
+
+With `use_lockfile`, the lock is a separate object stored next to the state object, with the suffix `.tflock`. If a run is interrupted (terminal closed, network lost, Ctrl+C during apply), the lock object can remain, and the next command fails with a lock error that prints a lock ID.
+
+1. Confirm that no Terraform process is still running.
+2. Copy the lock ID from the error output.
+3. Run `terraform force-unlock <LOCK_ID>` and confirm the prompt.
+4. Run `terraform plan -var-file="dev.tfvars"` and confirm that the state is consistent before applying anything.
+
 ## 3. EC2 Launch Failure — KMS Permissions
 
 ### Symptoms
@@ -160,9 +169,9 @@ Check:
 - Endpoint security group rules.
 - DNS resolution and network connectivity.
 
-The architecture is designed to support Systems Manager access without a NAT Gateway.
+Systems Manager Run Command reached the instances through the `ssm`, `ssmmessages` and `ec2messages` interface endpoints with no NAT Gateway, and the instances showed as Online (confirmed 1 Dec 2026).
 
-End-to-end Systems Manager connectivity must be tested independently before it is reported as verified.
+An interactive Session Manager session has not been tested yet. Test it independently before it is reported as verified.
 
 ## 7. Secrets Manager Access
 
@@ -188,6 +197,8 @@ The configured secret metadata is:
 Do not expose secret values in terminal logs, documentation, screenshots, or Git commits.
 
 Successful secret creation does not prove successful runtime retrieval.
+
+Runtime retrieval was confirmed on 1 Dec 2026: an instance read the application secret (a throwaway value) through the Secrets Manager interface endpoint, and the instance role was denied access to the RDS master secret.
 
 ## 8. Packer AMI Issues
 
@@ -246,7 +257,90 @@ Do not apply an unexpected destructive plan.
 
 If infrastructure was changed manually, investigate drift before deciding whether to update configuration or import/reconcile resources.
 
-## 10. General Diagnostic Sequence
+## 10. RDS Apply Fails with FreeTierRestrictionError
+
+### Symptoms
+
+`terraform apply` creates most of the stack and then fails on the RDS instance with `FreeTierRestrictionError`, because the requested backup retention period is not allowed.
+
+### Cause (confirmed 1 Dec 2026)
+
+The account was on the AWS Free plan, which rejected the default 7-day backup retention. A retention of 1 day was accepted.
+
+### Resolution
+
+1. Set `db_backup_retention_period = 1` in the gitignored `dev.tfvars`.
+2. Run `terraform plan -var-file="dev.tfvars"` and confirm that only the missing resources are proposed.
+3. Run `terraform apply -var-file="dev.tfvars"`.
+
+A failed apply does not roll back. Terraform keeps the resources it already created in state. On 1 Dec 2026 the first apply created 61 of 65 resources before the failure, and the second apply created the remaining 4 (the RDS instance took 14m40s).
+
+Raise the retention period again only on an account that accepts it.
+
+## 11. Secrets Manager Name Already Scheduled for Deletion
+
+### Symptoms
+
+After `terraform destroy`, a new `terraform apply` fails while creating the secret `terraform-production/dev/app`, because a secret with that name is already scheduled for deletion. This was encountered during the 1-2 Dec 2026 run.
+
+### Cause
+
+Secrets Manager keeps a deleted secret during its recovery window, and the name cannot be reused until the window ends.
+
+### Resolution
+
+If the old secret holds only a throwaway value, delete it permanently:
+
+```powershell
+aws secretsmanager delete-secret `
+  --secret-id terraform-production/dev/app `
+  --force-delete-without-recovery `
+  --profile terraform-sandbox `
+  --region ap-south-1
+```
+
+This cannot be undone. Never use it for a secret that holds a real value. Otherwise wait for the recovery window to end, or restore the secret with `aws secretsmanager restore-secret` and import it into state.
+
+## 12. Destroy Blocked by RDS Deletion Protection or Final Snapshot Name
+
+### Deletion protection
+
+**Symptom:** `terraform destroy` fails on the RDS instance because deletion protection is enabled.
+
+**Cause:** `db_deletion_protection` defaults to `true`.
+
+**Resolution:**
+
+1. Set `db_deletion_protection = false` in `dev.tfvars` and apply that change.
+2. Confirm that it took effect:
+
+```powershell
+aws rds describe-db-instances `
+  --db-instance-identifier <DB_INSTANCE_ID> `
+  --query "DBInstances[0].DeletionProtection" `
+  --profile terraform-sandbox `
+  --region ap-south-1
+```
+
+3. If it still reports `true`, check `db_apply_immediately` (default `false`), then retry.
+4. Run `terraform destroy -var-file="dev.tfvars"`.
+
+### Final snapshot name already exists
+
+**Symptom:** destroy fails because the final snapshot identifier is already in use.
+
+**Cause:** `db_final_snapshot_identifier` defaults to `infra2agent-dev-postgres-final-001`. A snapshot with that name from an earlier teardown still exists, and snapshot identifiers must be unique.
+
+**Resolution:** either set `db_final_snapshot_identifier` to a new value (for example `-002`), or delete the old snapshot after confirming its data is no longer needed:
+
+```powershell
+aws rds delete-db-snapshot `
+  --db-snapshot-identifier infra2agent-dev-postgres-final-001 `
+  --profile terraform-sandbox `
+  --region ap-south-1
+```
+
+## 13. General Diagnostic Sequence
 
 When an infrastructure issue occurs:
 
@@ -261,7 +355,7 @@ When an infrastructure issue occurs:
 9. Re-run the relevant validation.
 10. Record the root cause and resolution.
 
-## 11. Evidence and Reporting
+## 14. Evidence and Reporting
 
 For every resolved issue, record:
 
@@ -275,13 +369,14 @@ For every resolved issue, record:
 
 Clearly distinguish a confirmed root cause from a suspected cause.
 
-## 12. Project-Specific Pending Validation
+## 15. Project-Specific Pending Validation
 
 The following checks must not be marked complete until evidence is collected:
 
-- End-to-end Systems Manager session.
-- Runtime retrieval of the application secret.
-- Controlled ASG instance replacement.
-- Application availability after instance replacement.
+- Interactive Session Manager session (Run Command was confirmed on 1 Dec 2026).
+- Controlled ASG instance replacement at capacity 2 (the capacity-1 test of 29 Oct 2026 is recorded in `docs/self-healing-test.md`).
+- Application availability after instance replacement at capacity 2.
+
+Confirmed on 1 Dec 2026: Run Command through the interface endpoints without a NAT Gateway, and runtime retrieval of the application secret.
 
 A deployed configuration is not equivalent to a successfully tested runtime capability.
